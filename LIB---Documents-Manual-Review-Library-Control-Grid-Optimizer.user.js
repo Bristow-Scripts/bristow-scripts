@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LIB - Documents - Manual Review Report / Library Control Sheet / Grid Optimizer
 // @namespace    https://bristow-scripts.github.io/bristow-scripts
-// @version      2.9
+// @version      2.11
 // @description  Print Manual Review Report + Library Control Sheet + cached part-number search + edit-page helpers for Documentations
 // @match        https://liquid-264-drc0bgd0eje0ckcg.westus3-01.azurewebsites.net/Catalog/Documentations*
 // @noframes
@@ -46,6 +46,63 @@ var IS_DOC_EDIT_PAGE = /^\/Catalog\/Documentations\/(?:View|Edit)Documentation$/
 
     function normalizePart(s) {
         return String(s || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    }
+
+    // Split a Related Items string on commas that are OUTSIDE parentheses,
+    // so a part number like 1394T100-3(5P) stays whole.
+    function splitParts(str) {
+        var out = [];
+        var depth = 0;
+        var cur = '';
+        str = String(str || '');
+        for (var i = 0; i < str.length; i++) {
+            var ch = str.charAt(i);
+            if (ch === '(') depth++;
+            else if (ch === ')') depth = Math.max(0, depth - 1);
+            if (ch === ',' && depth === 0) {
+                out.push(cur);
+                cur = '';
+            } else {
+                cur += ch;
+            }
+        }
+        out.push(cur);
+        return out;
+    }
+
+    // Match each part number on its own. Normalizing the whole comma-joined
+    // cell let adjacent parts merge into a bogus hit: "32845-001, 32364-001"
+    // becomes "...3284500132364001..." and matched a search for 450013.
+    // Returns 0 = no match, 1 = contains only, 2 = starts with.
+    function partMatchKind(relatedItems, norm) {
+        if (!norm) return 2;
+        var parts = splitParts(relatedItems);
+        var kind = 0;
+        for (var i = 0; i < parts.length; i++) {
+            var n = normalizePart(parts[i]);
+            if (!n) continue;
+            var at = n.indexOf(norm);
+            if (at === 0) return 2;
+            if (at !== -1) kind = 1;
+        }
+        return kind;
+    }
+
+    // Parts to show in a row: the ones that start with the query, or - when
+    // none do - the ones that contain it somewhere inside.
+    function displayParts(relatedItems, norm) {
+        var parts = splitParts(relatedItems);
+        var starts = [];
+        var contains = [];
+        for (var i = 0; i < parts.length; i++) {
+            var p = String(parts[i]).trim();
+            var n = normalizePart(p);
+            if (!p || !n) continue;
+            var at = n.indexOf(norm);
+            if (at === 0) starts.push(p);
+            else if (at !== -1) contains.push(p);
+        }
+        return starts.length ? starts : contains;
     }
 
     // The Location column is permanently filtered to exclude CAC rows.
@@ -138,12 +195,16 @@ var IS_DOC_EDIT_PAGE = /^\/Catalog\/Documentations\/(?:View|Edit)Documentation$/
                     return;
                 }
                 var norm = normalizePart(val);
-                var matched = [];
+                var startsMatched = [];
+                var containsMatched = [];
                 for (var i = 0; i < _allRecords.length; i++) {
-                    if (normalizePart(_allRecords[i].RelatedItems).indexOf(norm) !== -1) {
-                        matched.push(_allRecords[i]);
-                    }
+                    var kind = partMatchKind(_allRecords[i].RelatedItems, norm);
+                    if (kind === 2) startsMatched.push(_allRecords[i]);
+                    else if (kind === 1) containsMatched.push(_allRecords[i]);
                 }
+                // Prefer part numbers that begin with the query; only when no
+                // part starts with it do we fall back to "contains anywhere".
+                var matched = startsMatched.length ? startsMatched : containsMatched;
                 if (!matched.length) {
                     showStatus('\u2716 No parts match "' + val + '"', '#c0392b');
                     hideStatus(2500);
@@ -906,13 +967,12 @@ var IS_DOC_EDIT_PAGE = /^\/Catalog\/Documentations\/(?:View|Edit)Documentation$/
                 }
                 if (relIdx >= 0 && pVal && cells[relIdx]) {
                     var cell = cells[relIdx];
-                    var parts = (cell.textContent || '').split(',');
+                    var matchedParts = displayParts(cell.textContent, normalizePart(pVal));
                     var seen = {};
                     var kept = [];
-                    var normVal = normalizePart(pVal);
-                    for (var j = 0; j < parts.length; j++) {
-                        var p = parts[j].trim();
-                        if (p && !seen[p] && normalizePart(p).indexOf(normVal) !== -1) {
+                    for (var j = 0; j < matchedParts.length; j++) {
+                        var p = matchedParts[j];
+                        if (p && !seen[p]) {
                             seen[p] = true;
                             kept.push(p);
                         }
