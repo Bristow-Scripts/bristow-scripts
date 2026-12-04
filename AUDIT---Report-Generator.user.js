@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AUDIT - Compliance Report Generator
 // @namespace    https://bristow-scripts.github.io/bristow-scripts
-// @version      4.51
+// @version      4.52
 // @description  Multi-page audit console: Work Orders, POs, Library, Tools, Inventory. Date range, category filters, PDF export.
 // @updateURL    https://raw.githubusercontent.com/Bristow-Scripts/bristow-scripts/main/AUDIT---Report-Generator.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bristow-Scripts/bristow-scripts/main/AUDIT---Report-Generator.user.js
@@ -5246,6 +5246,55 @@ var repKey = normalizeName(getSelectedRep());
         return loc;
     }
 
+    // AeroTools have no office column — their site is implied by the Location
+    // text: a location containing "Calgary" belongs to VSI YYC Base, one
+    // containing "Kelowna" belongs to Bristow YLW Base, and everything else
+    // (racks, bins, rooms, blank) belongs to Bristow YEG Base. These match the
+    // OFFICES: chips against the tool's location so the Tools report honors the
+    // same office selection as the Work Orders report.
+    function officeValueForSite(keyword, fallback) {
+        var opts = getOfficeOptions();
+        for (var i = 0; i < opts.length; i++) {
+            if (String(opts[i].text || '').toUpperCase().indexOf(keyword) !== -1) {
+                return opts[i].value;
+            }
+        }
+        return fallback;
+    }
+
+    function toolOfficeValueForLocation(location) {
+        var loc = String(location || '');
+        if (/calgary/i.test(loc)) return officeValueForSite('YYC', OFFICES[2].value);
+        if (/kelowna/i.test(loc)) return officeValueForSite('YLW', OFFICES[1].value);
+        return officeValueForSite('YEG', OFFICES[0].value);
+    }
+
+    // Keeps only the tools that belong to a selected office (GUID values from
+    // the OFFICES: chips). No selected offices => no filtering, matching how the
+    // other reports treat an empty office selection.
+    function filterToolsByOffices(rows, offices) {
+        if (!offices || !offices.length) return rows;
+        return rows.filter(function (r) {
+            var office = toolOfficeValueForLocation(r.location);
+            return offices.indexOf(office) !== -1;
+        });
+    }
+
+    // Human-readable office names for the report subtitle, in selection order.
+    function toolOfficeNames(offices) {
+        var opts = getOfficeOptions();
+        var names = [];
+        (offices || []).forEach(function (v) {
+            var name = '';
+            for (var i = 0; i < opts.length; i++) {
+                if (opts[i].value === v) { name = opts[i].text; break; }
+            }
+            if (!name) name = String(v);
+            if (names.indexOf(name) === -1) names.push(name);
+        });
+        return names.join(', ');
+    }
+
     // Sort locations numerically first (by their dash-separated numeric parts),
     // then alphabetically. Rows with no location sort last.
     function locationCompare(a, b) {
@@ -5353,6 +5402,10 @@ var repKey = normalizeName(getSelectedRep());
             return;
         }
 
+        // Offices picked in the modal (restored from pendingFilters after the
+        // modal closes / cross-page dispatch). Tools are narrowed by location.
+        var offices = getSelectedOffices();
+
         showProgress('Loading AeroTools...');
 
         // ── Read the whole dataset (server often ignores Kendo filters), then
@@ -5402,14 +5455,26 @@ var repKey = normalizeName(getSelectedRep());
 
             hideProgress();
             enrichAeroToolsLocations(rows).then(function () {
+                // Office filter maps each tool's Location to its base (see
+                // toolOfficeValueForLocation), so YEG keeps everything except
+                // Calgary/Kelowna, YLW keeps Kelowna only, YYC keeps Calgary only.
+                rows = filterToolsByOffices(rows, offices);
+
+                if (rows.length === 0) {
+                    showToast('No In Service tools match the selected office(s)', 'info');
+                    return;
+                }
+
                 rows.sort(function (a, b) {
                     var lc = locationCompare(a.location, b.location);
                     return lc !== 0 ? lc : naturalCompare(a.toolNumber, b.toolNumber);
                 });
+                var officeLabel = toolOfficeNames(offices);
                 embedReportPanel({
                     rows: rows,
                     title: 'Tools (All) &mdash; In Service',
-                    subtitle: 'Generated: ' + new Date().toLocaleDateString(),
+                    subtitle: (officeLabel ? 'Offices: ' + officeLabel + ' &middot; ' : '')
+                        + 'Generated: ' + new Date().toLocaleDateString(),
                     columns: ['#', 'Tool Number', 'Category', 'Description', 'Location', 'Owner', 'Calibration Due'],
                     sampleColumns: [
                         { title: 'Tool Number', get: function (r) { return r.toolNumber || ''; } },
