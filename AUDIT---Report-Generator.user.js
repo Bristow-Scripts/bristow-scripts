@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AUDIT - Compliance Report Generator
 // @namespace    https://bristow-scripts.github.io/bristow-scripts
-// @version      4.52
+// @version      4.53
 // @description  Multi-page audit console: Work Orders, POs, Library, Tools, Inventory. Date range, category filters, PDF export.
 // @updateURL    https://raw.githubusercontent.com/Bristow-Scripts/bristow-scripts/main/AUDIT---Report-Generator.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bristow-Scripts/bristow-scripts/main/AUDIT---Report-Generator.user.js
@@ -4756,7 +4756,7 @@ var repKey = normalizeName(getSelectedRep());
 
             var ws = XLSX.utils.aoa_to_sheet(aoa);
             var colW = [6];
-            cfg.sampleColumns.forEach(function () { colW.push(24); });
+            cfg.sampleColumns.forEach(function (c) { colW.push(c.width || 24); });
             colW.push(14, 24);
             ws['!cols'] = colW.map(function (w) { return { wch: w }; });
             // Header row is at index 8 (0-indexed), data starts at index 9
@@ -5479,6 +5479,7 @@ var repKey = normalizeName(getSelectedRep());
                     sampleColumns: [
                         { title: 'Tool Number', get: function (r) { return r.toolNumber || ''; } },
                         { title: 'Category', get: function (r) { return r.category || ''; } },
+                        { title: 'Description', width: 60, get: function (r) { return r.description || ''; } },
                         { title: 'Location', get: function (r) { return r.location || ''; } },
                         { title: 'Calibration Due', get: function (r) { return r.calDueDate || ''; } }
                     ],
